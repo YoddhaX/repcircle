@@ -37,6 +37,11 @@ export default function AICoachPage() {
     const trimmed = text.trim();
     if (!trimmed || loading) return;
 
+    const history = messages
+      .filter((m) => m.id !== "welcome")
+      .slice(-6)
+      .map((m) => ({ role: m.role, content: m.content }));
+
     const userMsg: ChatMessage = {
       id: `u-${Date.now()}`,
       role: "user",
@@ -51,7 +56,7 @@ export default function AICoachPage() {
       const res = await fetch("/api/ai/coach", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: trimmed }),
+        body: JSON.stringify({ message: trimmed, history }),
       });
 
       const data = (await res.json()) as {
@@ -102,7 +107,7 @@ export default function AICoachPage() {
                 AI Fitness Companion
               </h1>
               <p className="text-xs text-[#A4AEA5]">
-                Supportive guidance • No medical claims
+                Powered by Gemini • No medical claims
               </p>
             </div>
           </header>
@@ -131,26 +136,27 @@ export default function AICoachPage() {
                   m.role === "user" ? "justify-end" : "justify-start"
                 )}
               >
-                <Card
-                  className={cn(
-                    "max-w-[88%] p-3.5 space-y-2",
-                    m.role === "user"
-                      ? "bg-[#B7FF00] text-[#101800] border-[#B7FF00] font-medium"
-                      : ""
-                  )}
-                >
-                  <p className="text-xs leading-relaxed whitespace-pre-wrap">
-                    {m.content}
-                  </p>
-                  {m.suggestedWorkoutTitle && (
-                    <Link
-                      href="/workouts"
-                      className="inline-block text-[11px] font-bold text-[#B7FF00] underline underline-offset-2"
-                    >
-                      Try: {m.suggestedWorkoutTitle} →
-                    </Link>
-                  )}
-                </Card>
+                {m.role === "user" ? (
+                  <div className="max-w-[85%] rounded-[18px] rounded-br-[6px] bg-[#B7FF00] text-[#101800] font-semibold px-3.5 py-2.5 shadow-sm">
+                    <p className="text-xs leading-relaxed whitespace-pre-wrap">
+                      {m.content}
+                    </p>
+                  </div>
+                ) : (
+                  <Card className="max-w-[88%] p-3.5 space-y-2 rounded-bl-[6px]">
+                    <p className="text-xs leading-relaxed whitespace-pre-wrap text-[#F4F7F2]">
+                      {m.content}
+                    </p>
+                    {m.suggestedWorkoutTitle && (
+                      <Link
+                        href="/workouts"
+                        className="inline-block text-[11px] font-bold text-[#B7FF00] underline underline-offset-2"
+                      >
+                        Try: {m.suggestedWorkoutTitle} →
+                      </Link>
+                    )}
+                  </Card>
+                )}
               </div>
             ))}
 

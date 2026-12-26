@@ -8,6 +8,15 @@ import { getCurrentProfile } from "@/services/users.service";
 
 const coachRequestSchema = z.object({
   message: z.string().trim().min(1, "Please enter a message").max(500),
+  history: z
+    .array(
+      z.object({
+        role: z.enum(["user", "assistant"]),
+        content: z.string().max(1000),
+      })
+    )
+    .max(10)
+    .optional(),
 });
 
 export async function POST(request: Request) {
@@ -38,6 +47,7 @@ export async function POST(request: Request) {
       profile,
       currentStreak: progress.currentStreak,
       totalWorkouts: progress.totalWorkouts,
+      history: parsed.data.history,
     });
 
     return NextResponse.json(result, { status: 200 });

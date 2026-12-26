@@ -1,5 +1,10 @@
 -- RepCircle Row Level Security Policies & Helper Functions
 
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO anon, authenticated, service_role;
+
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.workouts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.exercises ENABLE ROW LEVEL SECURITY;
@@ -27,6 +32,67 @@ AS $$
   );
 $$;
 
+-- Helper: Check if two users have a pending or accepted friendship
+CREATE OR REPLACE FUNCTION public.has_friendship_connection(user_a UUID, user_b UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.friendships f
+    WHERE f.status IN ('accepted', 'pending')
+      AND (
+        (f.user_id = user_a AND f.friend_id = user_b)
+        OR (f.user_id = user_b AND f.friend_id = user_a)
+      )
+  );
+$$;
+
+-- Helper: Check if a user belongs to a challenge (avoids RLS recursion)
+CREATE OR REPLACE FUNCTION public.is_challenge_member(p_challenge_id UUID, p_user_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.challenge_members cm
+    WHERE cm.challenge_id = p_challenge_id
+      AND cm.user_id = p_user_id
+  );
+$$;
+
+-- Helper: Check if two users share a challenge (avoids RLS recursion)
+CREATE OR REPLACE FUNCTION public.shares_challenge(user_a UUID, user_b UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.challenge_members cm1
+    JOIN public.challenge_members cm2 ON cm1.challenge_id = cm2.challenge_id
+    WHERE cm1.user_id = user_a
+      AND cm2.user_id = user_b
+  );
+$$;
+
+-- Helper: Check if a challenge is visible to a user (avoids RLS recursion)
+CREATE OR REPLACE FUNCTION public.is_challenge_visible(p_challenge_id UUID, p_user_id UUID)
+RETURNS BOOLEAN
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.challenges c
+    WHERE c.id = p_challenge_id
+      AND (c.status = 'active' OR c.creator_id = p_user_id)
+  );
+$$;
+
 -- Helper: Safe invite code lookup (returns only id, name, fitness_level)
 CREATE OR REPLACE FUNCTION public.find_user_by_invite_code(p_code TEXT)
 RETURNS TABLE (id UUID, name TEXT, fitness_level TEXT)
@@ -46,17 +112,8 @@ CREATE POLICY "Users can view own profile or connected friends"
   ON public.profiles FOR SELECT
   USING (
     auth.uid() = id
-    OR EXISTS (
-      SELECT 1 FROM public.friendships f
-      WHERE f.status IN ('accepted', 'pending')
-        AND ((f.user_id = auth.uid() AND f.friend_id = profiles.id)
-          OR (f.friend_id = auth.uid() AND f.user_id = profiles.id))
-    )
-    OR EXISTS (
-      SELECT 1 FROM public.challenge_members cm1
-      JOIN public.challenge_members cm2 ON cm1.challenge_id = cm2.challenge_id
-      WHERE cm1.user_id = auth.uid() AND cm2.user_id = profiles.id
-    )
+    OR public.has_friendship_connection(auth.uid(), id)
+    OR public.shares_challenge(auth.uid(), id)
   );
 
 DROP POLICY IF EXISTS "Users can insert own profile" ON public.profiles;
@@ -131,10 +188,7 @@ CREATE POLICY "Authenticated users can view active or joined challenges"
     auth.role() = 'authenticated' AND (
       status = 'active'
       OR creator_id = auth.uid()
-      OR EXISTS (
-        SELECT 1 FROM public.challenge_members cm
-        WHERE cm.challenge_id = challenges.id AND cm.user_id = auth.uid()
-      )
+      OR public.is_challenge_member(id, auth.uid())
     )
   );
 
@@ -156,11 +210,7 @@ CREATE POLICY "Users can view challenge members for visible challenges"
   USING (
     auth.role() = 'authenticated' AND (
       user_id = auth.uid()
-      OR EXISTS (
-        SELECT 1 FROM public.challenges c
-        WHERE c.id = challenge_members.challenge_id
-          AND (c.status = 'active' OR c.creator_id = auth.uid())
-      )
+      OR public.is_challenge_visible(challenge_id, auth.uid())
     )
   );
 

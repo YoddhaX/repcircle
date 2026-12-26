@@ -27,7 +27,14 @@ export function useAnonymousAuth(): AuthState {
       return null;
     }
     if (!res.ok) {
-      throw new Error("Could not load profile");
+      let message = "Could not load profile";
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body.error) message = body.error;
+      } catch {
+        // ignore JSON parse error
+      }
+      throw new Error(message);
     }
     const data = (await res.json()) as { profile: Profile | null };
     setProfile(data.profile);
